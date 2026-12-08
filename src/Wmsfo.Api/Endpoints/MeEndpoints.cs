@@ -511,12 +511,6 @@ returning id, cookie_type_id, left_at;", conn, tx))
                     await tx.CommitAsync(ct);
                 }
 
-                // After commit: increment this node's tally counter per cookie.
-                foreach (var it in items)
-                {
-                    for (var c = 0; c < it.Count; c += 1) state.IncrementTallyDelta(it.CookieTypeId);
-                }
-
                 return Results.Json(new CreateCookieResponse
                 {
                     EventId = eventId,

@@ -109,11 +109,76 @@ public sealed class A71SeededCookiesTests : IClassFixture<PostgresFixture>, IAsy
         await _host.Writer.WriteFromStateAsync("test:tick", default);
         var bytes = await WaitForLiveTallyAsync(b, atLeast: 25);
         using var live = JsonDocument.Parse(bytes);
-        Assert.True(live.RootElement.GetProperty("cookieTally").GetProperty(b.ToString()).GetInt32() >= 25);
+        Assert.Equal(25, live.RootElement.GetProperty("cookieTally").GetProperty(b.ToString()).GetInt32());
 
-        // The tick's SQL count is the truth once the node delta is drained.
         await _host.State.RefreshAsync("test:tick2", default);
         Assert.Equal(25, _host.State.Current.CookieTally[b]);
+    }
+
+    // The tally doubled for one tick after a cookie write: the endpoint bumped
+    // a per-node counter after its commit, and the next refresh added that
+    // counter to a SQL count that already held the rows. These pin the first
+    // refresh after the write to the true count.
+    [Fact]
+    public async Task Seeded_cookies_count_once_on_the_first_refresh_after_the_seed()
+    {
+        var eventId = await SeedEventAsync(2042, status: 3, isCurrent: true);
+        var b = await SeedCookieTypeAsync("Sugar", active: true);
+        await _host!.State.RefreshAsync("test:before", default);
+
+        var response = await SeedAsync(eventId, $"{{\"items\":[{{\"cookieTypeId\":{b},\"count\":25}}]}}");
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        await _host.State.RefreshAsync("test:tick", default);
+        Assert.Equal(25, _host.State.Current.CookieTally[b]);
+    }
+
+    [Fact]
+    public async Task Left_cookies_count_once_on_the_first_refresh_after_the_post()
+    {
+        await SeedEventAsync(2043, status: 3, isCurrent: true);
+        var b = await SeedCookieTypeAsync("Chocolate chip", active: true);
+        await _host!.State.RefreshAsync("test:before", default);
+
+        await LeaveCookiesAsync(b, 10);
+
+        await _host.State.RefreshAsync("test:tick", default);
+        Assert.Equal(10, _host.State.Current.CookieTally[b]);
+    }
+
+    // The reported symptom: a beacon location write builds from the node's
+    // in-memory tally without a refresh, so landing in the tick after a pick
+    // published 20 for 10 cookies until the next write corrected it.
+    [Fact]
+    public async Task A_location_write_in_the_tick_after_a_pick_publishes_the_true_tally()
+    {
+        var eventId = await SeedEventAsync(2044, status: 3, isCurrent: true);
+        var b = await SeedCookieTypeAsync("Chocolate chip", active: true);
+        await _host!.State.RefreshAsync("test:before", default);
+
+        await LeaveCookiesAsync(b, 10);
+        await _host.State.RefreshAsync("test:tick", default);
+
+        var current = _host.State.Current;
+        var now = DateTimeOffset.UtcNow;
+        await _host.Writer.WriteForLocationAsync(new LocationSourceFields(
+            EventId: eventId,
+            EventStatusId: 3,
+            SnapshotVersion: current.SnapshotVersion,
+            SnapshotUrl: current.SnapshotUrl ?? "",
+            Seq: 1,
+            Lat: 46.87,
+            Lng: -113.99,
+            SpeedMps: null,
+            AltitudeM: null,
+            HeadingDeg: null,
+            AccuracyM: null,
+            RecordedAt: now,
+            ReceivedAt: now), default);
+
+        var bytes = await WaitForLiveTallyAsync(b, atLeast: 10);
+        using var live = JsonDocument.Parse(bytes);
+        Assert.Equal(10, live.RootElement.GetProperty("cookieTally").GetProperty(b.ToString()).GetInt32());
     }
 
     [Theory]

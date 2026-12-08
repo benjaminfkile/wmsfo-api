@@ -11,13 +11,11 @@ namespace Wmsfo.Api.Node;
 // api.md 8: `NodeState` singleton per node holds the immutable record of contracts 7.1.
 // Refresh runs the six statements of sql.md 8.17 in one batched command on the app
 // connection and swaps the record with Interlocked.Exchange so readers never see a
-// half-updated view. The TallyDelta counter is the bridge between a POST /cookies
-// insert and the next tick's SQL count on the inserting node.
+// half-updated view. The cookie tally is the SQL count alone, re-read on every refresh.
 public sealed class NodeStateService
 {
     private readonly string _appConnectionString;
     private readonly ILogger<NodeStateService> _logger;
-    private readonly ConcurrentDictionary<long, int> _tallyDelta = new();
     private readonly object _leaderLock = new();
     private readonly object _flagsLock = new();
     private NodeSnapshot _current = NodeSnapshot.Empty;
@@ -72,25 +70,6 @@ public sealed class NodeStateService
     public void ClearWroteForLocation()
     {
         lock (_flagsLock) _wroteForLocationSinceVersionChange = false;
-    }
-
-    // api.md 8: POST /cookies increments this so the next tick's SQL count folds it in.
-    public void IncrementTallyDelta(long cookieTypeId)
-    {
-        _tallyDelta.AddOrUpdate(cookieTypeId, 1, (_, v) => v + 1);
-    }
-
-    // Snapshot and clear the current delta; called by RefreshAsync while folding the SQL tally.
-    private ImmutableDictionary<long, int> DrainTallyDelta()
-    {
-        if (_tallyDelta.IsEmpty) return ImmutableDictionary<long, int>.Empty;
-        var drained = ImmutableDictionary.CreateBuilder<long, int>();
-        foreach (var kv in _tallyDelta)
-        {
-            if (_tallyDelta.TryRemove(kv.Key, out var value) && value > 0)
-                drained[kv.Key] = value;
-        }
-        return drained.ToImmutable();
     }
 
     // sql.md 8.17: six statements in one batched command on the app connection.
@@ -248,16 +227,6 @@ public sealed class NodeStateService
                 var count = (int)reader.GetInt64(1);
                 if (count > 0) tallyBuilder[typeId] = count;
             }
-        }
-
-        // Fold the per-node delta (only counts that are not in SQL yet).
-        var drained = DrainTallyDelta();
-        foreach (var kv in drained)
-        {
-            if (tallyBuilder.TryGetValue(kv.Key, out var existing))
-                tallyBuilder[kv.Key] = existing + kv.Value;
-            else
-                tallyBuilder[kv.Key] = kv.Value;
         }
 
         var refreshed = new NodeSnapshot(
