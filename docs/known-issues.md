@@ -27,3 +27,11 @@ Status alerts (`event.status_changed`, `event.status_notified`) are not affected
 3. Rows already exhausted stay unsent (`attempts = 5`). Re-sending them means resetting `attempts` and `last_error`, which is a manual, deliberate step, not part of the fix.
 
 **Workaround until fixed.** Make the first 60 characters of a notify message a single line (no line break before character 60), or announce through a status change with notify, whose subject is fixed.
+
+## KI-2: platform.md says Cognito mail uses Cognito's default sender; it does not
+
+Found 2026-12-17. A documentation error only; nothing is broken.
+
+`platform.md` (the decisions list, "Cognito pool mail through Cognito's default sender; SES is used only by the API") says the people pools send account emails (sign-up codes, password resets) through Cognito's default sender, which AWS caps at 50 emails a day. The live prod pool `wmsfo-prod` does not: its `EmailConfiguration` is `EmailSendingAccount: DEVELOPER`, source `identity/406santa.org`, from `Western Montana Santa Flyover <no-reply@406santa.org>`, configuration set `wmsfo-prod`. So account emails go through the account's SES (production access, 50 per second, 100,000 per day), and the 50-a-day cap does not apply. platform.md section 5 already reads this way ("Cognito pool mail is sent by Cognito under the identity policy above"); the decisions list line was not updated.
+
+**Fix.** Correct the decisions list line in `platform.md` to say the people pools send through SES in DEVELOPER mode from the 406santa.org identity, and check the dev pool `wmsfo-dev` the same way before writing it down for both.
