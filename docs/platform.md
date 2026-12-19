@@ -505,7 +505,7 @@ The callback paths `/realtime/authorize` and `/realtime/message` are reachable t
 
 ### 3.6 The beacon services
 
-The simulator beacon (contracts 9.5) is one more manifest service, a Node 22 container on port 3000, deployed exactly like the API (CI builds to ECR and calls `deploy`; the manifest entry is created once from the dashboard). It does not join the hub as a browser and does not publish, so it carries no realtime fields; it runs on every instance like any service and elects its single worker through `GET /internal/leader` (contracts 7.5), because a replay must run once per fleet, not once per node. The follower nodes serve only the health probe and its control API, which forwards start and stop to the state document the leader watches.
+The simulator beacon (contracts 9.5) is one more manifest service, a Node 22 container on port 3000, deployed exactly like the API (CI builds to ECR and calls `deploy`; the manifest entry is created once from the dashboard). It does not join the hub as a browser, so it carries no realtime fields: every node joins the service's own public channel `<service>:control` from Node and the control routes publish a `changed` hint to it through `POST /internal/publish` (simulator-beacon.md 2), which a manifest service may do on its own channels with no realtime field set; it runs on every instance like any service and elects its single worker through `GET /internal/leader` (contracts 7.5), because a replay must run once per fleet, not once per node. The follower nodes serve only the health probe and its control API, which forwards start and stop to the state document the leader watches.
 
 The legacy beacon is not a fleet service. It is one systemd service on one host on the operator's network (`legacy-beacon/docs/legacy-beacon.md` 7), configured by an environment file on that host, holding the `wbk_` key of the beacon named `legacy` in each environment and posting each polled fix to both hubs; it has no manifest entry, secret, ECR repository, or deploy workflow.
 
@@ -513,7 +513,7 @@ The legacy beacon is not a fleet service. It is one systemd service on one host 
 |---|---|---|---|
 | `simulator-beacon-dev` (no prod entry: the simulator is a test beacon and is never registered in prod) | `<account-id>.dkr.ecr.<region>.amazonaws.com/simulator-beacon:<sha>-dev` | 3000 | `SIM_ENV`, `SIM_API_BASE_URL` (the WMSFO API), `SIM_API_KEY` (a `wak_` key with the `events` capability, minted in the panel), `SIM_BEACON_KEY` (the `wbk_` key of the beacon named `simulator`), `SIM_HUB_URL`, `SIM_INGEST_CHANNEL`, `SIM_GATEWAY_INTERNAL_URL`, `SIM_COGNITO_ISSUER` (the admin pool), `SIM_COGNITO_CLIENT_IDS` (`wmsfo-simulator`), `SIM_ADMIN_GROUP`, `SIM_CORS_ORIGINS` (the control page origins), `SIM_LOG_LEVEL` |
 
-`GATEWAY_REALTIME_TOKEN` is injected by the gateway once the entry has been upserted from the dashboard; the simulator uses it only for `/internal/leader`. Health: `GET /api/health`, `200` once the worker loop is running (leader or follower). The simulator has no database: it keeps its working state in its beacon state document through the API (contracts 9.5).
+`GATEWAY_REALTIME_TOKEN` is injected by the gateway once the entry has been upserted from the dashboard; the simulator uses it for `/internal/leader` and for `POST /internal/publish` on its own control channel. Health: `GET /api/health`, `200` once the worker loop is running (leader or follower). The simulator has no database: it keeps its working state in its beacon state document through the API (contracts 9.5).
 
 ---
 
